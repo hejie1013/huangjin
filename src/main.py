@@ -54,11 +54,15 @@ def main() -> int:
         change = f"{(quote.price / prior - 1):+.2%}" if prior is not None else ""
         lines.append(f"{brand} | {quote.price:.2f} | {change} | {quote.day}")
 
-    lines += ["", "大盘参考（最近交易日收盘价）"]
+    lines += ["", "上金所实时行情（交易时段为当前价，休市为最近收盘价）"]
     for brand, (_, metal, _) in MARKET_CONTRACTS.items():
         quote = current.get((brand, metal))
-        lines.append(f"{brand}：{quote.price:.2f} 元/克（交易日 {quote.day}）"
-                     if quote else f"{brand}：数据获取失败")
+        if quote and quote.time:
+            lines.append(f"{brand}：{quote.price:.2f} 元/克（实时 {quote.time}）")
+        elif quote:
+            lines.append(f"{brand}：{quote.price:.2f} 元/克（交易日 {quote.day}）")
+        else:
+            lines.append(f"{brand}：数据获取失败")
     lines += ["", "当日未获取到品牌白银零售价", "白银图展示上金所 Ag(T+D) 历史收盘价。"]
     if failures:
         lines += ["", "本次运行错误", *failures]

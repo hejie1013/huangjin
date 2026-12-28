@@ -40,7 +40,7 @@ public class PriceNotifyWorker extends Worker {
             return Result.success();
         }
         try {
-            String json = PricesRepository.fetchFirstAvailable();
+            String json = PricesRepository.fetchLatest();
             if (json == null) {
                 throw new IllegalStateException("所有数据源均不可达");
             }

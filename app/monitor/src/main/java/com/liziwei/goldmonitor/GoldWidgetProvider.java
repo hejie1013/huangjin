@@ -104,7 +104,7 @@ public class GoldWidgetProvider extends AppWidgetProvider {
             views.setTextViewText(R.id.market, "上金所大盘暂无数据");
             views.setTextColor(R.id.market, Color.parseColor("#A89C89"));
         } else {
-            views.setTextViewText(R.id.market, "上金所昨收\n" + join(parts, "\n"));
+            views.setTextViewText(R.id.market, "上金所实时\n" + join(parts, "\n"));
             views.setTextColor(R.id.market, Color.parseColor("#B7AA96"));
         }
     }
@@ -236,9 +236,12 @@ public class GoldWidgetProvider extends AppWidgetProvider {
                     continue;
                 }
                 String name = item.getString("name").replace("上金所 ", "");
-                String date = item.getString("date");
+                String date = item.optString("date", "");
+                String time = item.optString("time", "");
+                String suffix = time.isEmpty()
+                        ? (date.length() >= 5 ? date.substring(5) : date) : time;
                 parts.add(name + " " + String.format(Locale.CHINA, "%.2f", item.getDouble("price"))
-                        + " (" + (date.length() >= 5 ? date.substring(5) : date) + ")");
+                        + " (" + suffix + ")");
             }
         } catch (Exception ignored) {
             // 结构异常时忽略

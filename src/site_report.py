@@ -5,11 +5,12 @@ from pathlib import Path
 from shutil import copyfile
 from zoneinfo import ZoneInfo
 
-from fetch import MARKET_CONTRACTS, MARKET_URL, RETAIL_BRANDS, RETAIL_URL, Quote
+from fetch import MARKET_CONTRACTS, MARKET_LIVE_URL, MARKET_URL, RETAIL_BRANDS, RETAIL_URL, Quote
 
 HISTORY_DAYS = 30
 REPO_ASSETS = Path(__file__).resolve().parents[1] / "assets"
-CHART_ASSETS = ("echarts.min.js", "charts.js")
+CHART_ASSETS = ("echarts.min.js", "charts.js", "live.js")
+LIVE_API = "https://gold-silver-live.hejieyanghomei520.workers.dev/live"
 
 
 def history_table(today: date, history: list[Quote]) -> str:
@@ -76,7 +77,9 @@ def prices_payload(today: date, generated_at: str, quotes: list[Quote], history:
         quote = current.get((brand, metal))
         market.append({"name": brand, "metal": metal,
                        "price": float(quote.price) if quote else None,
-                       "date": quote.day.isoformat() if quote else None})
+                       "date": quote.day.isoformat() if quote else None,
+                       "time": (quote.time or None) if quote else None,
+                       "live": bool(quote and quote.time)})
 
     trend = chart_payload(today, history)
     return {"generated_at": generated_at, "partial": partial, "gold": gold,
@@ -105,10 +108,17 @@ def write_site(output: Path, today: date, quotes: list[Quote], history: list[Quo
     benchmarks = []
     for brand, (_, metal, _) in MARKET_CONTRACTS.items():
         quote = current.get((brand, metal))
+        key = "gold" if metal == "黄金" else "silver"
         price = f"{quote.price:.2f} 元/克" if quote else "获取失败"
-        caption = f"交易日 {quote.day}" if quote else "本次无收盘价"
-        benchmarks.append(f'<div class="metric"><span>{escape(brand)}</span>'
-                          f'<strong>{price}</strong><small>{caption}</small></div>')
+        if quote and quote.time:
+            caption = f"实时 {quote.time}"
+        elif quote:
+            caption = f"交易日 {quote.day}"
+        else:
+            caption = "本次无报价"
+        benchmarks.append(f'<div class="metric" data-live-key="{key}"><span>{escape(brand)}</span>'
+                          f'<strong data-live-price>{price}</strong>'
+                          f'<small data-live-caption>{caption}</small></div>')
 
     output.mkdir(parents=True, exist_ok=True)
     assets_dir = output / "assets"
@@ -161,6 +171,9 @@ a {{ color:var(--accent); }}
 .chart {{ width:100%; height:420px; }}
 .chart.small {{ height:300px; }}
 .warning {{ border-left:4px solid var(--accent); padding:.7rem 1rem; margin:0; background:var(--bg2); }}
+.live-dot {{ display:inline-block; padding:.1rem .55rem; border-radius:999px; background:#e7f3ea; color:#2f6b3a; font-size:.8rem; vertical-align:middle; font-weight:600; }}
+.live-dot.offline {{ background:#f3e9e3; color:#8a5a3a; }}
+.live-status {{ color:var(--muted); margin:.6rem 0 0; font-size:.9rem; }}
 .history table {{ min-width:620px; }}
 .history thead th {{ position:sticky; top:0; background:var(--bg2); box-shadow:inset 0 -1px 0 var(--rule); }}
 .history td.missing {{ color:var(--muted); }}
@@ -169,7 +182,7 @@ footer {{ padding:1.4rem 0 2rem; }}
 @media (max-width:480px) {{ .market {{ grid-template-columns:1fr; }} header {{ padding-top:1.8rem; }} }}
 </style>
 </head>
-<body>
+<body data-live-api="{LIVE_API}">
 <header><div class="wrap"><h1>金银价格日报</h1><p>更新日期 <time datetime="{today}">{today}</time>（北京时间）</p></div></header>
 <main class="wrap">
 {status}
@@ -182,7 +195,12 @@ footer {{ padding:1.4rem 0 2rem; }}
 <section class="panel"><h2>近 {HISTORY_DAYS} 天品牌黄金零售价</h2>
 {history_rows}
 <small>单位元/克。“—”表示该日无公开报价，多为周末或补录源缺口，未做插值。</small></section>
-<section><h2>上金所收盘价 <sup><a href="#cite-2">[2]</a></sup></h2><div class="market">{''.join(benchmarks)}</div></section>
+<section><h2>上金所实时行情 <span class="live-dot" id="live-dot">实时</span> <sup><a href="#cite-2">[2]</a></sup></h2><div class="market">{''.join(benchmarks)}</div>
+<p class="live-status" id="live-status">正在连接上金所实时行情…</p></section>
+<section class="panel chart-figure"><figcaption>上金所 Au99.99 今日分时（实时）</figcaption>
+<div id="chart-live-gold" class="chart small"></div></section>
+<section class="panel chart-figure"><figcaption>上金所 Ag(T+D) 今日分时（实时）</figcaption>
+<div id="chart-live-silver" class="chart small"></div></section>
 <section class="panel chart-figure"><figcaption>黄金走势（近 {HISTORY_DAYS} 天，含上金所 Au99.99 参照）</figcaption>
 <div id="chart-gold" class="chart"></div></section>
 <section class="panel chart-figure"><figcaption>白银大盘走势（近 {HISTORY_DAYS} 天，上金所 Ag(T+D)）</figcaption>
@@ -190,12 +208,13 @@ footer {{ padding:1.4rem 0 2rem; }}
 </main>
 <footer class="wrap"><div class="sources"><h2>数据来源</h2><ol>
 <li id="cite-1"><a href="{escape(RETAIL_URL, quote=True)}" target="_blank" rel="noopener">金价查询网（第三方聚合）</a></li>
-<li id="cite-2"><a href="{escape(MARKET_URL, quote=True)}" target="_blank" rel="noopener">上海黄金交易所每日行情</a></li>
+<li id="cite-2"><a href="{escape(MARKET_LIVE_URL, quote=True)}" target="_blank" rel="noopener">上海黄金交易所实时行情</a></li>
 </ol></div><p>价格仅供参考，不构成投资建议。</p></footer>
 <noscript><p class="wrap">需要启用 JavaScript 才能查看交互走势图。</p></noscript>
 <script id="chart-data" type="application/json">{payload}</script>
 <script src="assets/echarts.min.js"></script>
 <script src="assets/charts.js"></script>
+<script src="assets/live.js"></script>
 </body>
 </html>
 ''', encoding="utf-8")

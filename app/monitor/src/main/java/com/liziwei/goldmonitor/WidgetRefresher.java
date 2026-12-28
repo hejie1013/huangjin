@@ -25,7 +25,7 @@ public final class WidgetRefresher {
                 String json;
                 String error = null;
                 try {
-                    json = PricesRepository.fetchFirstAvailable();
+                    json = PricesRepository.fetchLatest();
                     if (json == null) {
                         throw new IllegalStateException("所有数据源均不可达");
                     }

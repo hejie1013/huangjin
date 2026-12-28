@@ -1,11 +1,11 @@
 # gold-silver-monitor
 
-每日采集内地五家金店的黄金零售价和上海黄金交易所金银收盘价，存入 SQLite，生成近 90 天走势图并发布至 GitHub Pages，也可选用 SMTP 邮件或 Webhook 推送。GitHub Actions 每天北京时间 09:30 左右触发（UTC `30 1 * * *`），也可手动触发。GitHub 排队可能导致延迟。
+采集内地五家金店的黄金零售价和上海黄金交易所金银实时价/收盘价，存入 SQLite，生成近 90 天走势图并发布至 GitHub Pages，也可选用 SMTP 邮件或 Webhook 推送。上金所行情由 Cloudflare Worker 代理后供网页与 App 每 15~30 秒自动刷新（交易时段内为分钟级实时价），不再等每日定时任务。GitHub Actions 仍每天北京时间 09:30 左右触发（UTC `30 1 * * *`）用于历史数据库、品牌价与 APK 更新，也可手动触发。
 
 ## 数据源与口径
 
 - [金价查询网](https://www.huangjinjiage.cn/) 是第三方聚合页面。使用「十大品牌金店今日金价表」中周大福、老凤祥、中国黄金、周生生、六福珠宝的内地黄金价格列，单位元/克。报价因门店、工费及促销而异。若运行时网站当天尚未更新，该品牌将作为采集失败列入日报。默认表格没有品牌白银零售价列，日报明确标记缺失。
-- [上海黄金交易所每日行情](https://www.sge.com.cn/sjzx/quotation_daily_new) 是大盘来源。用过去 10 个日历日（截至昨日）的查询结果，读取最新返回交易日的 `Au99.99` 和 `Ag(T+D)` 收盘价。黄金按元/克保留，白银从元/千克除以 1000，作为白银大盘参考。日报标明实际交易日，数据库按该日存储。周末和节假日可重复看到同一笔收盘，长假超过查询窗口会报错。
+- [上海黄金交易所实时行情](https://www.sge.com.cn/graph/quotations) 是大盘来源：交易时段内读取 `Au99.99`、`Ag(T+D)` 的当前分钟价（`now` 指针所在分钟），休市或非交易时段自动回退到[每日行情](https://www.sge.com.cn/sjzx/quotation_daily_new)的最近收盘价。黄金按元/克保留，白银从元/千克除以 1000，作为白银大盘参考。数据库按交易日/运行日存储，页面与 App 显示的时间戳来自实时接口。
 - 两个默认端点都已通过 HTTP 请求确认返回含实际价格的静态 HTML，无需 API Key 或浏览器。上金所服务端会间歇性掐断 TLS 握手，采集层已内置多轮重试。页面改版、限流、网络波动或源站延迟均可能导致失败。URL、字段和合约配置集中在 `src/fetch.py`。
 - 品牌涨跌幅与北京时间上一日的同品牌报价比较。首次运行或缺少上一日记录时留空。图表保留历史，缺失日期断线。
 
@@ -55,7 +55,7 @@ python src/main.py --dry-run
 2. 在仓库 **Settings → Pages → Build and deployment** 中，将 **Source** 设为 **GitHub Actions**。
 3. 在 **Actions → Daily gold and silver prices → Run workflow** 选择默认分支并运行。发布成功后，可在本次运行的 `github-pages` 环境或 **Settings → Pages** 打开网址。每天北京时间约 09:30 自动更新。
 
-网页展示当天品牌报价、涨跌幅、上金所交易日、近 30 天历史明细表，以及两张 ECharts 交互走势图（数据内嵌页面，图表库本地打包于 `assets/`，无外部请求）。采集缺项时，网页标记失败项，采集任务仍返回非零退出码。使用网页版无需配置 `.env` 或 Secrets。
+网页展示当天品牌报价、涨跌幅、上金所实时价、近 30 天历史明细表，以及 ECharts 交互走势图（数据内嵌页面，图表库本地打包于 `assets/`）。其中「上金所实时行情」由 `assets/live.js` 每 15 秒轮询 Worker（`https://gold-silver-live.hejieyanghomei520.workers.dev/live`）刷新价格和今日分时图，不需要重新部署页面。Worker 源码见 `worker/live.js`。品牌金店零售价由金价查询网每日更新，无法做到分钟级实时。采集缺项时，网页标记失败项，采集任务仍返回非零退出码。使用网页版无需配置 `.env` 或 Secrets。
 
 本地生成网页可运行 `python src/main.py --dry-run --site _site`，然后打开 `_site/index.html`。
 
@@ -65,7 +65,7 @@ python src/main.py --dry-run
 
 - **获取 APK**：在 **Actions → Build Android app** 的最新运行中下载 `gold-silver-monitor-apk` artifact（debug 签名）。安装时允许「未知来源」。
 - **兼容范围**：Android 5.0+ 的全部机型；华为 EMUI 与过渡期鸿蒙（HarmonyOS 4.x 及以下，兼容安装 APK）均可直接使用。仅 **HarmonyOS NEXT（纯血鸿蒙）不支持 APK**，如需支持须另做鸿蒙原生应用。
-- **原生界面**：非 WebView。Material 3 风格：上金所参考卡、五品牌当日报价卡（红涨绿跌）、近 30 天自绘走势图（点选品牌切换，叠加 Au99.99 虚线参照，支持触点查看具体日期价格）、白银大盘走势卡；下拉刷新，数据来自 GitHub Pages 的 `prices.json`。
+- **原生界面**：非 WebView。Material 3 风格：上金所实时行情卡、五品牌当日报价卡（红涨绿跌）、近 30 天自绘走势图（点选品牌切换，叠加 Au99.99 虚线参照，支持触点查看具体日期价格）、白银大盘走势卡；下拉刷新，数据来自 GitHub Pages 的 `prices.json`，并自动合并 Worker 的上金所实时价；主界面每 30 秒自动刷新，小组件点按刷新时也带上实时价。
 - **小组件**：提供 **1×1、2×2、2×4、4×4** 四种尺寸，在系统桌面「卡片 / 小组件」里分别显示为「金银价格 1×1 / 2×2 / 2×4 / 4×4」。也可在 App 设置页点「添加桌面卡片」按尺寸直接请求桌面放置。1×1 显示周大福金价，2×2 显示五品牌价格，2×4 竖长卡与 4×4 大卡显示五品牌 + 上金所参考。点击卡片立即刷新，系统默认每 30 分钟自动刷新一次；拉取失败时显示最近缓存并标注「更新失败」。
 - **应用内自更新**：App 启动时自动检查 `release/version.json`，发现新版本会弹窗提示，确认后下载 APK 并拉起系统安装器，**同签名覆盖安装、无需卸载、数据保留**。每日流程构建最新 APK 并发布到 `release/monitor.apk`。首次更新需在系统设置里允许「金银价格日报」安装未知应用（弹窗引导一次即可）。
 - 本地构建需 Android SDK：`gradle -p app :monitor:assembleDebug`。

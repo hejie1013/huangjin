@@ -12,6 +12,8 @@ from urllib3.util.retry import Retry
 
 RETAIL_URL = "https://www.huangjinjiage.cn/"
 MARKET_URL = "https://www.sge.com.cn/sjzx/quotation_daily_new"
+# 上金所分钟行情（交易时段实时更新，返回当前交易时段的分钟序列与 now 指针）
+MARKET_LIVE_URL = "https://www.sge.com.cn/graph/quotations"
 RETAIL_BRANDS = {
     "周大福": "内地周大福",
     "老凤祥": "老凤祥",
@@ -38,6 +40,7 @@ class Quote:
     metal: str
     price: Decimal
     source: str
+    time: str = ""
 
 
 def session_for_sources() -> requests.Session:
@@ -47,6 +50,8 @@ def session_for_sources() -> requests.Session:
                   respect_retry_after_header=False)
     session.mount("https://", HTTPAdapter(max_retries=retry))
     session.headers["User-Agent"] = "GoldSilverMonitor/1.0 (daily public price check)"
+    # 上金所分钟行情接口要求站内 Referer，其余数据源不受影响。
+    session.headers["Referer"] = "https://www.sge.com.cn/"
     return session
 
 
@@ -121,6 +126,30 @@ def market_quote(brand, contract, metal, factor, rows, url, start, end):
     return Quote(latest, brand, metal, positive_price(closing[0]) * factor, url)
 
 
+def live_market_quote(brand, contract, metal, factor, today, session):
+    """上金所分钟行情：取当前交易时段最新价（now 指针所在分钟）。非交易时段抛错，回退到日收盘接口。"""
+    response = session.get(MARKET_LIVE_URL, params={"instid": contract}, timeout=(8, 15))
+    response.raise_for_status()
+    payload = response.json()
+    times = payload.get("times") or []
+    values = payload.get("data") or []
+    now = payload.get("now") or ""
+    if now not in times:
+        raise ValueError(f"{contract} 当前不在交易时段（now={now!r}）")
+    idx = len(times) - 1 - times[::-1].index(now)
+    price = None
+    for i in range(idx, -1, -1):
+        try:
+            price = positive_price(str(values[i]).strip())
+        except (ValueError, IndexError):
+            continue
+        idx = i
+        break
+    if price is None:
+        raise ValueError(f"{contract} 实时行情无有效价格")
+    return Quote(today, brand, metal, price * factor, MARKET_LIVE_URL, times[idx])
+
+
 def fetch_quotes(today: date) -> tuple[list[Quote], list[str]]:
     quotes, failures = [], []
 
@@ -144,17 +173,31 @@ def fetch_quotes(today: date) -> tuple[list[Quote], list[str]]:
                 except ValueError as exc:
                     failed(brand, exc)
 
+        live_quotes = {}
+        for brand, (contract, metal, factor) in MARKET_CONTRACTS.items():
+            try:
+                live_quotes[brand] = live_market_quote(brand, contract, metal, factor, today, session)
+            except (requests.RequestException, ValueError) as exc:
+                logging.info("%s 实时行情不可用，回退到收盘价：%s", brand, exc)
+
         try:
             rows, url = read_table(session, MARKET_URL, MARKET_COLUMNS,
                                    {"start_date": start.isoformat(), "end_date": end.isoformat()},
                                    attempts=3)
         except (requests.RequestException, ValueError) as exc:
             for brand in MARKET_CONTRACTS:
-                failed(brand, exc)
+                if brand not in live_quotes:
+                    failed(brand, exc)
         else:
             for brand, (contract, metal, factor) in MARKET_CONTRACTS.items():
+                if brand in live_quotes:
+                    quotes.append(live_quotes[brand])
+                    continue
                 try:
                     quotes.append(market_quote(brand, contract, metal, factor, rows, url, start, end))
                 except ValueError as exc:
                     failed(brand, exc)
+        for brand, quote in live_quotes.items():
+            if quote not in quotes:
+                quotes.append(quote)
     return quotes, failures

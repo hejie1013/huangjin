@@ -33,6 +33,15 @@ public class MainActivity extends AppCompatActivity {
     private PricesRepository.PricesData data;
     private int selectedBrandIndex = 0;
     private final List<TextView[]> brandRows = new ArrayList<>();
+    private final android.os.Handler liveHandler =
+            new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable liveTick = new Runnable() {
+        @Override
+        public void run() {
+            load(false);
+            liveHandler.postDelayed(this, 30000);
+        }
+    };
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -77,6 +86,14 @@ public class MainActivity extends AppCompatActivity {
     protected void onResume() {
         super.onResume();
         Updater.onResume(this);
+        liveHandler.removeCallbacks(liveTick);
+        liveHandler.postDelayed(liveTick, 30000);
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        liveHandler.removeCallbacks(liveTick);
     }
 
     /** Android 13+ 通知需要运行时授权；拒绝时每日通知将静默失败。 */
@@ -112,7 +129,13 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void load() {
-        swipe.setRefreshing(true);
+        load(true);
+    }
+
+    private void load(boolean showSpinner) {
+        if (showSpinner) {
+            swipe.setRefreshing(true);
+        }
         PricesRepository.load(this, (data, error) -> runOnUiThread(() -> {
             swipe.setRefreshing(false);
             if (data == null) {
@@ -198,7 +221,11 @@ public class MainActivity extends AppCompatActivity {
             PricesRepository.BrandPrice m = data.markets.get(index);
             name.setText(m.brand);
             price.setText(String.format(Locale.CHINA, "%.2f", m.price));
-            date.setText("交易日 " + m.date);
+            if (m.time != null && !m.time.isEmpty()) {
+                date.setText(m.live ? "实时 " + m.time + " · 交易中" : "最近 " + m.time + " · 休市");
+            } else {
+                date.setText("交易日 " + m.date);
+            }
         } else {
             name.setText(index == 0 ? "上金所 Au99.99" : "上金所 Ag(T+D)");
             price.setText("—");
